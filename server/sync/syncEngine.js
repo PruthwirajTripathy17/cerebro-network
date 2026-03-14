@@ -9,7 +9,7 @@ const { getAuthoritativeTime, getState } = require('../state/videoStateManager')
 /** @type {Map<string, NodeJS.Timeout>} */
 const syncIntervals = new Map();
 
-const SYNC_INTERVAL_MS = 10000; // 10 seconds
+const SYNC_INTERVAL_MS = 2000; // 2 seconds — tight enough for real-time sync
 
 /**
  * Starts periodic sync ticks for a room.

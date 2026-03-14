@@ -16,6 +16,7 @@ const SOCKET_CONFIG = {
     pingTimeout: 30000,
     pingInterval: 10000,
     transports: ['websocket', 'polling'],
+    maxHttpBufferSize: 10 * 1024 * 1024, // 10 MB — needed for video chunk relay
 };
 
 const PORT = process.env.PORT || 5000;

@@ -111,6 +111,109 @@ function registerSocketHandlers(io) {
             console.log(`[JOINED] ${socket.id} → room ${roomCode} (${userCount} users)`);
         });
 
+        // ── REQUEST FILE (Listener asks for buffered file after mounting) ──
+        // This solves the race condition: the listener's UI navigates to
+        // /listener AFTER JOIN_ROOM completes, so the VideoPlayer component
+        // mounts and registers its FILE_* listeners BEFORE emitting this.
+        socket.on(CLIENT_EVENTS.REQUEST_FILE, () => {
+            const roomCode = roomManager.getRoomBySocketId(socket.id);
+            if (!roomCode) return;
+
+            const room = roomManager.getRoom(roomCode);
+            if (!room) return;
+
+            // Only replay if we have a completed file transfer buffered
+            if (room.fileShare && room.fileShare.complete && room.fileChunks) {
+                console.log(`[FILE REPLAY] Sending ${room.fileChunks.length} buffered chunks to ${socket.id}`);
+
+                socket.emit(SERVER_EVENTS.FILE_START, {
+                    fileName: room.fileShare.fileName,
+                    fileType: room.fileShare.fileType,
+                    fileSize: room.fileShare.fileSize,
+                    totalChunks: room.fileShare.totalChunks,
+                });
+
+                for (let i = 0; i < room.fileChunks.length; i++) {
+                    socket.emit(SERVER_EVENTS.FILE_CHUNK, {
+                        chunkIndex: i,
+                        totalChunks: room.fileShare.totalChunks,
+                        chunk: room.fileChunks[i],
+                    });
+                }
+
+                socket.emit(SERVER_EVENTS.FILE_END, {
+                    fileName: room.fileShare.fileName,
+                    fileType: room.fileShare.fileType,
+                });
+            }
+        });
+
+        // ── WEBRTC SIGNALING ───────────────────────────────────────────
+        // Server acts as a signaling relay for WebRTC peer connections
+        // (camera mode: broadcaster → listener video stream)
+
+        socket.on(CLIENT_EVENTS.WEBRTC_OFFER, (data) => {
+            const { roomCode, offer, targetSocketId } = data;
+            const room = roomManager.getRoom(roomCode);
+            if (!room || room.broadcaster !== socket.id) return;
+
+            // Send offer to specific listener
+            if (targetSocketId) {
+                io.to(targetSocketId).emit(SERVER_EVENTS.WEBRTC_OFFER, {
+                    offer,
+                    senderSocketId: socket.id,
+                });
+            } else {
+                // Broadcast offer to all listeners
+                socket.to(roomCode).emit(SERVER_EVENTS.WEBRTC_OFFER, {
+                    offer,
+                    senderSocketId: socket.id,
+                });
+            }
+        });
+
+        socket.on(CLIENT_EVENTS.WEBRTC_ANSWER, (data) => {
+            const { roomCode, answer, targetSocketId } = data;
+            // Send answer to the broadcaster
+            if (targetSocketId) {
+                io.to(targetSocketId).emit(SERVER_EVENTS.WEBRTC_ANSWER, {
+                    answer,
+                    senderSocketId: socket.id,
+                });
+            }
+        });
+
+        socket.on(CLIENT_EVENTS.WEBRTC_ICE_CANDIDATE, (data) => {
+            const { roomCode, candidate, targetSocketId } = data;
+            if (targetSocketId) {
+                io.to(targetSocketId).emit(SERVER_EVENTS.WEBRTC_ICE_CANDIDATE, {
+                    candidate,
+                    senderSocketId: socket.id,
+                });
+            } else {
+                socket.to(roomCode).emit(SERVER_EVENTS.WEBRTC_ICE_CANDIDATE, {
+                    candidate,
+                    senderSocketId: socket.id,
+                });
+            }
+        });
+
+        // ── WEBRTC_READY (Listener signals it is ready for a WebRTC offer) ──
+        socket.on(CLIENT_EVENTS.WEBRTC_READY, () => {
+            const roomCode = roomManager.getRoomBySocketId(socket.id);
+            if (!roomCode) return;
+
+            const room = roomManager.getRoom(roomCode);
+            if (!room || !room.broadcaster) return;
+
+            console.log(`[WEBRTC] Listener ${socket.id} ready — telling broadcaster ${room.broadcaster} to send offer`);
+
+            // Tell the broadcaster to create an offer for this specific listener
+            io.to(room.broadcaster).emit(SERVER_EVENTS.WEBRTC_READY, {
+                listenerSocketId: socket.id,
+            });
+        });
+
         // ── PLAY VIDEO ─────────────────────────────────────────────────
         socket.on(CLIENT_EVENTS.PLAY_VIDEO, (data) => {
             if (!validateVideoAction(data)) return;
@@ -210,6 +313,68 @@ function registerSocketHandlers(io) {
                 isPlaying: state ? state.isPlaying : false,
                 serverTimestamp: Date.now(),
             });
+        });
+
+        // ── FILE TRANSFER: START ───────────────────────────────────────
+        // Broadcaster announces a file is about to be sent
+        socket.on(CLIENT_EVENTS.FILE_START, (data) => {
+            const room = roomManager.getRoom(data.roomCode);
+            if (!room || room.broadcaster !== socket.id) return;
+
+            // Store metadata on room so late-joining listeners can be informed
+            room.fileShare = {
+                fileName: data.fileName,
+                fileType: data.fileType,
+                fileSize: data.fileSize,
+                totalChunks: data.totalChunks,
+                complete: false,
+            };
+            // Initialize chunk buffer for server-side storage
+            room.fileChunks = new Array(data.totalChunks);
+
+            // Relay to all listeners
+            socket.to(data.roomCode).emit(SERVER_EVENTS.FILE_START, {
+                fileName: data.fileName,
+                fileType: data.fileType,
+                fileSize: data.fileSize,
+                totalChunks: data.totalChunks,
+            });
+
+            console.log(`[FILE] Start – room ${data.roomCode}, file: ${data.fileName}, size: ${(data.fileSize / 1024 / 1024).toFixed(2)} MB, chunks: ${data.totalChunks}`);
+        });
+
+        // ── FILE TRANSFER: CHUNK ───────────────────────────────────────
+        // Relay a binary chunk from broadcaster to listeners
+        socket.on(CLIENT_EVENTS.FILE_CHUNK, (data) => {
+            const room = roomManager.getRoom(data.roomCode);
+            if (!room || room.broadcaster !== socket.id) return;
+
+            socket.to(data.roomCode).emit(SERVER_EVENTS.FILE_CHUNK, {
+                chunkIndex: data.chunkIndex,
+                totalChunks: data.totalChunks,
+                chunk: data.chunk,
+            });
+
+            // Buffer chunk on server for late-joining listeners
+            if (room.fileChunks) {
+                room.fileChunks[data.chunkIndex] = data.chunk;
+            }
+        });
+
+        // ── FILE TRANSFER: END ─────────────────────────────────────────
+        // Broadcaster signals all chunks sent
+        socket.on(CLIENT_EVENTS.FILE_END, (data) => {
+            const room = roomManager.getRoom(data.roomCode);
+            if (!room || room.broadcaster !== socket.id) return;
+
+            if (room.fileShare) room.fileShare.complete = true;
+
+            socket.to(data.roomCode).emit(SERVER_EVENTS.FILE_END, {
+                fileName: data.fileName,
+                fileType: data.fileType,
+            });
+
+            console.log(`[FILE] Complete – room ${data.roomCode}, file: ${data.fileName}`);
         });
 
         // ── LEAVE ROOM ─────────────────────────────────────────────────

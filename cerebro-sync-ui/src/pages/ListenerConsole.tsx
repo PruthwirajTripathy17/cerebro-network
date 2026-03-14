@@ -1,3 +1,4 @@
+import * as React from "react"
 import { RetroPanel } from "@/components/layout/RetroPanel"
 import { VideoPlayer } from "@/components/video/VideoPlayer"
 import { SystemStatus } from "@/components/indicators/SystemStatus"
@@ -15,7 +16,7 @@ export function ListenerConsole() {
     const { leaveRoom } = useSocket()
     const navigate = useNavigate()
 
-    // Guard: if no room code exists at all (direct URL access), redirect to join page
+    // Guard: if no room code (direct URL access), redirect to join page
     if (!roomCode && connectionStatus === 'OFFLINE') {
         return <Navigate to="/join" replace />
     }
@@ -26,16 +27,15 @@ export function ListenerConsole() {
         navigate("/")
     }
 
-    // If session was terminated, show alert overlay
     if (sessionTerminated) {
         return <SessionTerminationAlert />
     }
 
     const syncStatus = {
-        OFFLINE: { label: "DISCONNECTED", color: "text-red-400" },
-        CONNECTING: { label: "CONNECTING...", color: "text-yellow-400" },
-        SYNCED: { label: "LIVE", color: "text-[#00ff9f]" },
-        BUFFERING: { label: "BUFFERING", color: "text-yellow-400" },
+        OFFLINE:      { label: "DISCONNECTED", color: "text-red-400" },
+        CONNECTING:   { label: "CONNECTING...", color: "text-yellow-400" },
+        SYNCED:       { label: "LIVE", color: "text-[#00ff9f]" },
+        BUFFERING:    { label: "BUFFERING", color: "text-yellow-400" },
         RECONNECTING: { label: "RECONNECTING", color: "text-orange-400" },
         BROADCASTING: { label: "RECEIVING", color: "text-[#00ff9f]" },
     }
@@ -77,7 +77,6 @@ export function ListenerConsole() {
                 <RetroPanel variant="green">
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
                         <div className="flex flex-wrap items-center gap-6">
-                            {/* Room Code */}
                             <div>
                                 <TerminalText className="text-xs text-[#00ff9f]/60 block mb-1">CONNECTED TO ROOM</TerminalText>
                                 <span
@@ -90,7 +89,6 @@ export function ListenerConsole() {
 
                             <div className="w-px h-10 bg-white/10 hidden sm:block" />
 
-                            {/* Sync Status */}
                             <div>
                                 <TerminalText className="text-xs text-[#00ff9f]/60 block mb-1">SYNC STATUS</TerminalText>
                                 <div className="flex items-center gap-2">
@@ -108,7 +106,6 @@ export function ListenerConsole() {
 
                             <div className="w-px h-10 bg-white/10 hidden sm:block" />
 
-                            {/* Latency */}
                             <div>
                                 <TerminalText className="text-xs text-[#00ff9f]/60 block mb-1">LATENCY</TerminalText>
                                 <TerminalText className="text-sm text-white/80">
@@ -130,7 +127,7 @@ export function ListenerConsole() {
                 </RetroPanel>
             </motion.div>
 
-            {/* Video */}
+            {/* Player */}
             <motion.div
                 initial={{ opacity: 0, scale: 0.97 }}
                 animate={{ opacity: 1, scale: 1 }}
@@ -143,9 +140,7 @@ export function ListenerConsole() {
                 >
                     <VideoPlayer isBroadcaster={false} />
 
-                    {/* Observer lock bar */}
                     <div className="px-6 py-3 bg-black/50 border-t border-white/5 flex items-center justify-center gap-2">
-                        {/* Lock icon */}
                         <svg className="w-3 h-3 text-[#00ff9f]/40 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor">
                             <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z" />
                         </svg>
